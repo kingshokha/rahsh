@@ -381,6 +381,7 @@ function isUnreachable(e) {
 /** Сервер ещё старой версии (без API) или недоступен из браузера — показываем магазин прямо с Google, как раньше. */
 function fallbackToFrame() {
   if (S.demo || document.getElementById('legacyFrame')) return;
+  metrika.hit(); // хотя бы сам заход
   const f = document.createElement('iframe');
   f.id = 'legacyFrame';
   f.title = S.shop.name;
@@ -436,6 +437,9 @@ const byId = id => S.products.find(p => p.id === id);
 function cartQty(id) { return S.cart[id] || 0; }
 function setQty(id, q) {
   q = Math.max(0, Math.min(99, q | 0));
+  const was = S.cart[id] || 0, p = byId(id);
+  if (p && q > was) { metrika.ec('add', { products: [metrika.item(p, q - was)] }); metrika.goal('cart_add'); }
+  if (p && q < was) metrika.ec('remove', { products: [metrika.item(p, was - q)] });
   if (q) S.cart[id] = q; else delete S.cart[id];
   store.set('shop_cart_v1', S.cart);
   updateCartBadge();
@@ -465,6 +469,47 @@ function buyControl(p, large) {
     h('button', { type: 'button', 'aria-label': 'Больше', onclick: () => { setQty(p.id, q + 1); rerender(); } }, '+'));
 }
 
+/* ───────── Яндекс Метрика ─────────
+ * Счётчик 115057457: посещения, переходы между товарами, Вебвизор, электронная коммерция
+ * (просмотры товаров, корзина, заказы с суммой). Не включается в демо-режиме, в панели продавца
+ * и на устройстве, где входил продавец: ваши заходы не попадают в статистику, а Вебвизор
+ * не записывает заказы и телефоны покупателей из панели. */
+const YM_ID = 115057457;
+const metrika = {
+  on: false, lastUrl: '',
+  start() {
+    if (this.on || S.demo || store.get('shop_is_seller', false)) return;
+    if (S.route && S.route.name === 'admin') return;
+    this.on = true;
+    window.dataLayer = window.dataLayer || [];
+    (function (m, e, t, r, i, k, a) {
+      m[i] = m[i] || function () { (m[i].a = m[i].a || []).push(arguments); };
+      m[i].l = 1 * new Date();
+      k = e.createElement(t); a = e.getElementsByTagName(t)[0]; k.async = 1; k.src = r; a.parentNode.insertBefore(k, a);
+    })(window, document, 'script', 'https://mc.yandex.ru/metrika/tag.js?id=' + YM_ID, 'ym');
+    // defer: первый просмотр отправляем сами, когда страница уже с названием товара
+    ym(YM_ID, 'init', { defer: true, clickmap: true, trackLinks: true, accurateTrackBounce: true, webvisor: true, ecommerce: 'dataLayer' });
+  },
+  stop() { this.on = false; }, // продавец вошёл — дальше с этого устройства не считаем
+  hit() {
+    if (!this.on || location.href === this.lastUrl) return;
+    ym(YM_ID, 'hit', location.href, this.lastUrl ? { title: document.title, referer: this.lastUrl } : { title: document.title, referer: document.referrer });
+    this.lastUrl = location.href;
+  },
+  goal(name, params) { if (this.on) ym(YM_ID, 'reachGoal', name, params || {}); },
+  ec(action, data) {
+    if (!this.on) return;
+    const ecommerce = { currencyCode: 'TJS' };
+    ecommerce[action] = data;
+    window.dataLayer.push({ ecommerce });
+  },
+  item(p, qty) {
+    const o = { id: p.id, name: p.name, price: Number(p.price) || 0, category: p.category };
+    if (qty) o.quantity = qty;
+    return o;
+  },
+};
+
 /* ───────── маршруты ───────── */
 function parseRoute() {
   const parts = decodeURIComponent(location.hash.replace(/^#\/?/, '')).split('/').filter(Boolean);
@@ -487,8 +532,10 @@ function onRoute() {
   S.route = parseRoute();
   const changed = !prev || prev.name !== S.route.name || prev.id !== S.route.id || prev.tab !== S.route.tab;
   if (changed && S.route.name === 'admin' && S.route.tab === 'form') S.form = null;
+  if (changed) S.trackedDetail = null;
   render();
   if (changed) window.scrollTo({ top: 0 });
+  if (changed && S.loaded && S.route.name !== 'admin') metrika.hit();
 }
 function rerender() {
   const y = window.scrollY;
@@ -526,7 +573,7 @@ function applyShop(d) {
   renderCats();
   updateCartBadge();
   // не перерисовываем корзину и панель, чтобы не сбить то, что человек вводит
-  if (first) render();
+  if (first) { render(); if (S.route && S.route.name !== 'admin') metrika.hit(); } // первый просмотр — уже с названием страницы
   else if (S.route && (S.route.name === 'home' || S.route.name === 'product')) rerender();
 }
 async function loadShop() {
@@ -614,6 +661,7 @@ function renderProduct(id) {
     return;
   }
   document.title = p.name + ' — ' + S.shop.name;
+  if (S.trackedDetail !== p.id) { S.trackedDetail = p.id; metrika.ec('detail', { products: [metrika.item(p)] }); }
   const d = discount(p);
   const photos = p.photos.length ? p.photos : [null];
 
@@ -703,19 +751,19 @@ function renderCart() {
   });
   const delivery = draft.delivery && S.shop.delivery.includes(draft.delivery) ? draft.delivery : S.shop.delivery[0];
   const needsAddress = v => /курьер|доставк/i.test(v || '');
-  const addrField = field('c_address', 'Адрес доставки', h('textarea', { class: 'textarea', id: 'c_address', maxlength: 500, placeholder: 'Город, улица, дом, квартира', value: draft.address || '' }), true);
+  const addrField = field('c_address', 'Адрес доставки', h('textarea', { class: 'textarea ym-disable-keys', id: 'c_address', maxlength: 500, placeholder: 'Город, улица, дом, квартира', value: draft.address || '' }), true);
   addrField.hidden = !needsAddress(delivery);
 
   const form = h('form', { class: 'panel stack', id: 'checkout', novalidate: true, onsubmit: submitOrder, oninput: saveDraft },
     h('h2', null, 'Оформление заказа'),
-    field('c_name', 'Имя', h('input', { class: 'input', id: 'c_name', autocomplete: 'name', maxlength: 100, value: draft.name || '' }), true),
-    field('c_phone', 'Телефон', h('input', { class: 'input', id: 'c_phone', type: 'tel', autocomplete: 'tel', maxlength: 40, placeholder: '+7 900 000-00-00', value: draft.phone || '' }), true),
+    field('c_name', 'Имя', h('input', { class: 'input ym-disable-keys', id: 'c_name', autocomplete: 'name', maxlength: 100, value: draft.name || '' }), true),
+    field('c_phone', 'Телефон', h('input', { class: 'input ym-disable-keys', id: 'c_phone', type: 'tel', autocomplete: 'tel', maxlength: 40, placeholder: '+7 900 000-00-00', value: draft.phone || '' }), true),
     h('div', { class: 'field' }, h('span', { class: 'label' }, 'Способ получения'),
       h('div', { class: 'radios' }, S.shop.delivery.map((o, i) => h('label', { class: 'radio' },
         h('input', { type: 'radio', name: 'delivery', value: o, checked: o === delivery,
           onchange: () => { addrField.hidden = !needsAddress(o); saveDraft(); } }), o)))),
     addrField,
-    field('c_comment', 'Комментарий', h('textarea', { class: 'textarea', id: 'c_comment', maxlength: 1000, placeholder: 'Размер, цвет, удобное время звонка' })),
+    field('c_comment', 'Комментарий', h('textarea', { class: 'textarea ym-disable-keys', id: 'c_comment', maxlength: 1000, placeholder: 'Размер, цвет, удобное время звонка' })),
     h('div', { class: 'hp', 'aria-hidden': 'true' }, h('input', { id: 'c_website', tabindex: '-1', autocomplete: 'off' })),
     h('div', { class: 'sum-row' }, h('span', { class: 'muted' }, `Товары, ${t.qty} шт`), h('span', null, money(t.sum))),
     h('div', { class: 'sum-row total' }, h('span', null, 'Итого'), h('span', null, money(t.sum))),
@@ -754,6 +802,11 @@ async function submitOrder(e) {
   try {
     const res = await call('order', data);
     S.lastOrder = Object.assign({}, res, { phone: data.phone, delivery: data.delivery });
+    metrika.ec('purchase', {
+      actionField: { id: String(res.number || Date.now()), revenue: Number(res.total) || 0 },
+      products: cartLines().map(l => metrika.item(l.p, l.qty)),
+    });
+    metrika.goal('order', { order_price: Number(res.total) || 0, currency: 'TJS' });
     S.cart = {};
     store.set('shop_cart_v1', S.cart);
     updateCartBadge();
@@ -774,7 +827,7 @@ function renderDone() {
   setView(h('div', { class: 'done' },
     h('div', { class: 'check', html: ICON.check }),
     h('h1', null, o.number ? `Заказ №${o.number} оформлен` : 'Заказ оформлен'),
-    h('div', { class: 'muted' }, `Продавец свяжется с вами по номеру ${o.phone}, чтобы подтвердить заказ и договориться о получении.`),
+    h('div', { class: 'muted ym-hide-content' }, `Продавец свяжется с вами по номеру ${o.phone}, чтобы подтвердить заказ и договориться о получении.`),
     h('div', { class: 'panel stack', style: 'text-align:left' },
       (o.items || []).map(l => h('div', { class: 'sum-row' }, h('span', null, `${l.name} × ${l.qty}`), h('span', null, money(l.sum)))),
       h('div', { class: 'sum-row total' }, h('span', null, 'Итого'), h('span', null, money(o.total))),
@@ -790,6 +843,7 @@ async function renderAdmin(r) {
     setView(h('div', { class: 'center' }, h('div', { class: 'spinner big' }), h('div', null, 'Загружаю товары и заказы…')));
     try {
       S.admin.data = await call('admin');
+      store.set('shop_is_seller', true); metrika.stop();
     } catch (e) {
       if (isUnreachable(e)) return fallbackToFrame();
       if (isAuthError(e)) { S.admin.key = ''; store.set('shop_admin_key', ''); return renderLogin('Неверный пароль'); }
@@ -1261,6 +1315,7 @@ window.addEventListener('hashchange', onRoute);
   updateCartBadge();
   if (params.has('admin') && !location.hash) location.replace('#/admin'); // ?admin=1 — панель продавца
   onRoute();
+  metrika.start();
   loadShop();
 })();
 </script>
