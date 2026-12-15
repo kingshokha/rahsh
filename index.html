@@ -634,24 +634,12 @@ function productCard(p) {
         h('span', { class: 'price' + (d ? ' is-sale' : '') }, money(p.price)),
         d ? h('s', { class: 'old' }, money(p.oldPrice)) : null),
       h('a', { class: 'card-name', href }, p.name),
-      h('div', { class: 'card-cat' }, p.category),
       h('div', { class: 'buy' }, buyControl(p))));
 }
 function renderHome() {
   const list = filtered();
-  const title = S.q.trim() ? `Поиск: «${S.q.trim()}»` : (S.cat || 'Все товары');
-  const sort = h('select', { class: 'sort', id: 'sort', 'aria-label': 'Сортировка',
-    onchange: e => { S.sort = e.target.value; render(); } },
-    h('option', { value: 'new' }, 'Сначала новые'),
-    h('option', { value: 'cheap' }, 'Сначала дешевле'),
-    h('option', { value: 'exp' }, 'Сначала дороже'),
-    h('option', { value: 'sale' }, 'По скидке'));
-  sort.value = S.sort;
   const kids = [
     S.demo ? h('div', { class: 'banner' }, 'Демо-режим: товары примерные, заказы никуда не отправляются.') : null,
-    h('div', { class: 'head-row' },
-      h('div', null, h('h1', null, title), h('div', { class: 'count' }, `${list.length} ${plural(list.length, 'товар', 'товара', 'товаров')}`)),
-      list.length > 1 ? sort : null),
   ];
   if (list.length) kids.push(h('div', { class: 'grid' }, list.map(productCard)));
   else if (!S.products.length) kids.push(h('div', { class: 'empty' }, h('b', null, 'Скоро здесь появятся товары'), 'Загляните чуть позже.'));
