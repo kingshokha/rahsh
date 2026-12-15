@@ -944,6 +944,47 @@ function adminOrders(D) {
 }
 
 /* форма товара */
+/* ───────── автоподбор категории по названию товара ─────────
+ * Слова сравниваются по началу (первые 5 букв), чтобы «велосипед» и «велосипеды» совпали.
+ * Источники: названия уже добавленных товаров (главное) и названия категорий.
+ * Редкие слова весят больше частых; если две категории почти равны — не угадываем. */
+const STOP_WORDS = new Set(['для', 'на', 'из', 'и', 'с', 'со', 'в', 'во', 'по', 'от', 'без', 'под', 'над', 'при', 'или', 'шт', 'см', 'мм', 'мл', 'гр', 'кг', 'the', 'for', 'with', 'and']);
+function nameStems(text) {
+  return [...new Set(String(text || '').toLowerCase().replace(/ё/g, 'е').split(/[^a-zа-я0-9]+/i)
+    .filter(w => w.length >= 3 && !STOP_WORDS.has(w) && !/^\d+$/.test(w))
+    .map(w => (w.length > 5 ? w.slice(0, 5) : w)))];
+}
+function guessCategory(name, products, cats, skipId) {
+  const words = nameStems(name);
+  if (!words.length) return '';
+  const known = products.filter(x => x.id !== skipId && x.category && x.name);
+  const df = {};
+  const stemsOf = new Map(known.map(x => [x, nameStems(x.name)]));
+  stemsOf.forEach(sw => sw.forEach(w => { df[w] = (df[w] || 0) + 1; }));
+  const n = known.length || 1;
+  const best = {}, hits = {};
+  known.forEach(x => {
+    const sw = stemsOf.get(x);
+    let sc = 0;
+    words.forEach(w => { if (sw.includes(w)) sc += Math.log(1 + n / df[w]); });
+    if (!sc) return;
+    const c = x.category.toLowerCase();
+    best[c] = Math.max(best[c] || 0, sc);
+    hits[c] = (hits[c] || 0) + 1;
+  });
+  const score = {};
+  Object.keys(best).forEach(c => { score[c] = best[c] + 0.1 * Math.min(hits[c] - 1, 5); });
+  cats.forEach(c => {
+    const cw = nameStems(c);
+    // слово из названия категории весит как самое редкое слово товара
+    if (words.some(w => cw.includes(w))) score[c.toLowerCase()] = (score[c.toLowerCase()] || 0) + Math.log(1 + n);
+  });
+  const ranked = Object.entries(score).sort((a, b) => b[1] - a[1]);
+  if (!ranked.length || ranked[0][1] < 0.5) return '';
+  if (ranked[1] && ranked[1][1] >= ranked[0][1] * 0.9) return ''; // спорно — оставляем выбор продавцу
+  return cats.find(c => c.toLowerCase() === ranked[0][0]) || '';
+}
+
 function adminForm(D, id) {
   const p = id ? D.products.find(x => x.id === id) : null;
   if (id && !p) return h('div', { class: 'empty' }, 'Товар не найден — возможно, его удалили из таблицы.');
@@ -962,10 +1003,26 @@ function adminForm(D, id) {
   if (p && p.category && !cats.includes(p.category)) cats.push(p.category);
   const field = (fid, label, input, req) => h('div', { class: 'field' }, h('label', { class: 'label' + (req ? ' req' : ''), for: fid }, label), input);
 
-  const catSel = h('select', { class: 'select', id: 'f_cat', onchange: () => { newCat.hidden = catSel.value !== '__new__'; if (!newCat.hidden) newCat.focus(); renderLinks(); } },
+  const catSel = h('select', { class: 'select', id: 'f_cat', onchange: () => { F.catManual = true; catHint.hidden = true; newCat.hidden = catSel.value !== '__new__'; if (!newCat.hidden) newCat.focus(); renderLinks(); } },
     h('option', { value: '' }, 'Выберите категорию'), cats.map(c => h('option', { value: c }, c)), h('option', { value: '__new__' }, '+ Новая категория…'));
   catSel.value = p ? p.category : (store.get('shop_last_cat', '') && cats.includes(store.get('shop_last_cat', '')) ? store.get('shop_last_cat', '') : '');
   const newCat = h('input', { class: 'input', id: 'f_newcat', maxlength: 80, placeholder: 'Название новой категории', style: 'margin-top:8px', hidden: true });
+
+  // новый товар: категория подбирается по названию, пока продавец не выбрал её сам
+  const catHint = h('div', { class: 'note', id: 'f_cat_hint', style: 'margin-top:6px', hidden: true });
+  let guessTimer;
+  const nameInput = h('input', { class: 'input', id: 'f_name', maxlength: 200, value: p ? p.name : '', placeholder: 'Например, платье миди льняное',
+    oninput: () => {
+      if (p || F.catManual) return;
+      clearTimeout(guessTimer);
+      guessTimer = setTimeout(() => {
+        const g = guessCategory(nameInput.value, D.products, cats);
+        if (!g) { catHint.hidden = true; return; }
+        if (catSel.value !== g) { catSel.value = g; newCat.hidden = true; renderLinks(); }
+        catHint.textContent = `Категория подобрана по названию: «${g}». Можно выбрать другую.`;
+        catHint.hidden = false;
+      }, 250);
+    } });
 
   const photosBox = h('div', { class: 'photos', id: 'photos' });
   const renderPhotos = () => {
@@ -1058,8 +1115,8 @@ function adminForm(D, id) {
         photosBox,
         h('div', { class: 'note' }, 'Первое фото — главное, оно на витрине. Нажмите на фото, чтобы сделать его главным. Можно перетащить файлы сюда.')),
       h('div', { class: 'stack' },
-        field('f_name', 'Название', h('input', { class: 'input', id: 'f_name', maxlength: 200, value: p ? p.name : '', placeholder: 'Например, платье миди льняное' }), true),
-        h('div', { class: 'field' }, h('label', { class: 'label req', for: 'f_cat' }, 'Категория'), catSel, newCat),
+        field('f_name', 'Название', nameInput, true),
+        h('div', { class: 'field' }, h('label', { class: 'label req', for: 'f_cat' }, 'Категория'), catSel, catHint, newCat),
         h('div', { class: 'two' },
           field('f_price', 'Цена, ' + S.shop.currency, h('input', { class: 'input', id: 'f_price', inputmode: 'decimal', value: p ? String(p.price) : '', placeholder: '0' }), true),
           field('f_old', 'Старая цена', h('input', { class: 'input', id: 'f_old', inputmode: 'decimal', value: p && p.oldPrice ? String(p.oldPrice) : '', placeholder: 'для скидки' }))),
