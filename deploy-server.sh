@@ -33,6 +33,6 @@ if [ $RC -ne 0 ] || echo "$DOUT" | grep -qiE "error|failed|denied|not found"; th
 fi
 
 say "Готово!"
-echo "Магазин:          https://kingshokha.github.io/rahsh/"
-echo "Панель продавца:  https://kingshokha.github.io/rahsh/?admin=1"
+echo "Магазин:          https://www.raxsh.shop/"
+echo "Панель продавца:  https://www.raxsh.shop/?admin=1"
 exit 0
