@@ -95,6 +95,7 @@ function api(action, payload, key) {
     case 'admin':          return admin_();
     case 'uploadPhoto':    return uploadPhoto_(payload);
     case 'trashPhotos':    return trashPhotos_(payload.ids);
+    case 'importWB':       return importWB_(payload);
     case 'saveProduct':    return catalogChanged_(withLock_(() => saveProduct_(payload)));
     case 'deleteProduct':  return catalogChanged_(withLock_(() => deleteProduct_(payload.id)));
     case 'setOrderStatus': return withLock_(() => setOrderStatus_(payload.number, payload.status));
@@ -302,6 +303,86 @@ function uploadPhoto_(p) {
     }
   }
   return { id: file.getId(), url: photoUrl_(file.getId()) };
+}
+
+/* ───────────── Импорт карточки с Wildberries ─────────────
+ * По ссылке или артикулу WB находит карточку на серверах WB (basket-NN.wbbasket.ru),
+ * скачивает фото на Диск в папку магазина и возвращает исходную карточку (card.json) —
+ * название, характеристики и описание раскладывает по полям сама страница.
+ * Это запасной путь: сначала страница пробует забрать карточку прямо из браузера. */
+const WB_MAX_BASKET = 99;
+
+function parseWbNm_(v) {
+  const s = String(v || '');
+  const m = s.match(/catalog\/(\d{5,12})/) || s.match(/(?:^|[^\d])(\d{6,12})(?:[^\d]|$)/);
+  return m ? Number(m[1]) : 0;
+}
+
+function wbHost_(i) {
+  return 'https://basket-' + (i < 10 ? '0' + i : i) + '.wbbasket.ru';
+}
+
+/** Ищет сервер WB с карточкой; запоминает найденный на 6 часов для соседних артикулов. */
+function findWbCard_(nm) {
+  const vol = Math.floor(nm / 1e5), part = Math.floor(nm / 1e3);
+  const path = '/vol' + vol + '/part' + part + '/' + nm;
+  const cache = CacheService.getScriptCache();
+  const hint = Number(cache.get('WB_BASKET_' + Math.floor(vol / 50))) || 0;
+  const order = [];
+  if (hint) for (let d = 0; d <= 3; d++) { [hint + d, hint - d].forEach(i => { if (i >= 1 && i <= WB_MAX_BASKET && order.indexOf(i) < 0) order.push(i); }); }
+  for (let i = WB_MAX_BASKET; i >= 1; i--) if (order.indexOf(i) < 0) order.push(i); // новые артикулы — на серверах с большими номерами
+  const tryOne = i => {
+    try {
+      const r = UrlFetchApp.fetch(wbHost_(i) + path + '/info/ru/card.json', { muteHttpExceptions: true, followRedirects: true });
+      if (r.getResponseCode() === 200) return JSON.parse(r.getContentText());
+    } catch (e) {} // такого сервера нет
+    return null;
+  };
+  for (let k = 0; k < order.length; k += 12) {
+    const chunk = order.slice(k, k + 12);
+    let resps = null;
+    try {
+      resps = UrlFetchApp.fetchAll(chunk.map(i => ({ url: wbHost_(i) + path + '/info/ru/card.json', muteHttpExceptions: true })));
+    } catch (e) { resps = null; } // в пачке был несуществующий сервер — проверим по одному
+    for (let j = 0; j < chunk.length; j++) {
+      let card = null;
+      if (resps) {
+        if (resps[j].getResponseCode() === 200) { try { card = JSON.parse(resps[j].getContentText()); } catch (e) {} }
+      } else {
+        card = tryOne(chunk[j]);
+      }
+      if (card) {
+        cache.put('WB_BASKET_' + Math.floor(vol / 50), String(chunk[j]), 21600);
+        return { card: card, base: wbHost_(chunk[j]) + path };
+      }
+    }
+  }
+  return null;
+}
+
+function importWB_(p) {
+  const nm = parseWbNm_(p.nm || p.url);
+  if (!nm) throw new Error('Не нашёл артикул WB. Вставьте ссылку на товар или его артикул (цифры).');
+  const found = findWbCard_(nm);
+  if (!found) throw new Error('Карточка ' + nm + ' на Wildberries не найдена.');
+  const max = Math.min(Number(p.maxPhotos) || CONFIG.MAX_PHOTOS, CONFIG.MAX_PHOTOS);
+  const count = Math.min(Number(found.card.media && found.card.media.photo_count) || 0, max);
+  const photos = [];
+  if (count) {
+    const reqs = [];
+    for (let i = 1; i <= count; i++) reqs.push({ url: found.base + '/images/big/' + i + '.webp', muteHttpExceptions: true });
+    let resps = [];
+    try { resps = UrlFetchApp.fetchAll(reqs); } catch (e) { resps = []; }
+    const folder = getPhotoFolder_();
+    const shared = ensureFolderShared_(folder);
+    resps.forEach((r, i) => {
+      if (r.getResponseCode() !== 200) return;
+      const file = folder.createFile(r.getBlob().setName('wb-' + nm + '-' + (i + 1) + '.webp'));
+      if (!shared) { try { file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW); } catch (e) {} }
+      photos.push({ id: file.getId(), url: photoUrl_(file.getId()) });
+    });
+  }
+  return { nm: nm, card: found.card, photos: photos };
 }
 
 /** Открывает папке с фото доступ по ссылке (один раз). Возвращает true, если доступ есть. */

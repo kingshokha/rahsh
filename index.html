@@ -165,6 +165,11 @@
   .facts li{display:flex;gap:8px;align-items:flex-start}
   .facts svg{flex:none;color:var(--accent);margin-top:1px}
   .desc{white-space:pre-wrap;line-height:1.6;max-width:65ch}
+  .specs{margin:0;max-width:65ch}
+  .spec{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;padding:8px 0;border-bottom:1px dashed var(--line)}
+  .spec dt{color:var(--muted)}
+  .spec dd{margin:0;overflow-wrap:anywhere}
+  .specs-more{margin-top:12px}
   .section-title{margin:36px 0 14px}
   .buybar{display:none}
   @media (max-width:859px){
@@ -207,6 +212,9 @@
   .radio input{accent-color:var(--accent);margin:0}
   .hp{position:absolute;left:-5000px;width:1px;height:1px;overflow:hidden}
   .note{font-size:12.5px;color:var(--muted)}
+  .wb-import{display:grid;gap:8px;margin:0 0 18px;padding:14px;border:1px dashed var(--line);border-radius:14px;background:var(--surface-2)}
+  .wb-row{display:flex;gap:8px}
+  .wb-row .input{flex:1;min-width:0}
   .done{max-width:560px;margin:24px auto;text-align:center;display:grid;gap:14px}
   .done .check{width:64px;height:64px;border-radius:50%;background:var(--accent-soft);color:var(--accent);display:flex;align-items:center;justify-content:center;margin:0 auto}
   .done pre{white-space:pre-wrap;text-align:left;font:inherit;margin:0}
@@ -681,6 +689,31 @@ function renderHome() {
   if (strip && S.catScroll) strip.scrollLeft = S.catScroll;
 }
 
+/** Блок «Характеристики» из описания (строка «Характеристики», затем строки «Ключ: значение») — отдельно от текста. */
+function splitSpecs(text) {
+  const lines = String(text || '').split('\n');
+  const i = lines.findIndex(l => /^\s*характеристики\s*:?\s*$/i.test(l));
+  if (i < 0) return { specs: [], rest: String(text || '') };
+  const specs = [];
+  let j = i + 1;
+  for (; j < lines.length; j++) {
+    const m = lines[j].match(/^\s*([^:\n]{1,80}?)\s*:\s+(\S.*?)\s*$/);
+    if (!m) break;
+    specs.push([m[1], m[2]]);
+  }
+  if (!specs.length) return { specs: [], rest: String(text || '') };
+  return { specs, rest: lines.slice(0, i).concat(lines.slice(j)).join('\n').trim() };
+}
+const SPECS_SHORT = 10;
+function specsBlock(specs) {
+  if (!specs.length) return null;
+  const row = ([k, v]) => h('div', { class: 'spec' }, h('dt', null, k), h('dd', null, v));
+  const list = h('dl', { class: 'specs' }, specs.slice(0, SPECS_SHORT).map(row));
+  const more = specs.length > SPECS_SHORT ? h('button', { type: 'button', class: 'btn specs-more', onclick: () => { list.replaceChildren(...specs.map(row)); more.remove(); } },
+    `Все характеристики (${specs.length})`) : null;
+  return h('div', { class: 'specs-box' }, h('h2', { style: 'margin-bottom:8px' }, 'Характеристики'), list, more);
+}
+
 function renderProduct(id) {
   const p = byId(id);
   if (!p) {
@@ -731,6 +764,7 @@ function renderProduct(id) {
     h('div', null, h('div', { class: 'price' + (d ? ' is-sale' : '') }, money(p.price)), d ? h('s', { class: 'old' }, money(p.oldPrice)) : null),
     h('div', null, inCart ? h('a', { class: 'btn btn-primary btn-block', href: '#/cart' }, `В корзине ${cartQty(p.id)} шт · Оформить`) : buyControl(p, true)));
   document.body.classList.add('has-buybar');
+  const about = splitSpecs(p.description);
 
   setView(
     h('nav', { class: 'crumbs', 'aria-label': 'Навигация' },
@@ -741,7 +775,8 @@ function renderProduct(id) {
       h('div', { class: 'info' },
         h('div', null, h('h1', null, p.name), p.sku ? h('div', { class: 'sku' }, `Артикул: ${p.sku}`) : null),
         buybox,
-        p.description ? h('div', null, h('h2', { style: 'margin-bottom:8px' }, 'Описание'), h('div', { class: 'desc' }, p.description)) : null)),
+        specsBlock(about.specs),
+        about.rest ? h('div', null, h('h2', { style: 'margin-bottom:8px' }, 'Описание'), h('div', { class: 'desc' }, about.rest)) : null)),
     similar.length ? h('h2', { class: 'section-title' }, 'Ещё в категории «' + p.category + '»') : null,
     similar.length ? h('div', { class: 'grid' }, similar.map(productCard)) : null,
     buybar);
@@ -882,6 +917,7 @@ async function renderAdmin(r) {
       return;
     }
     if (S.route.name !== 'admin') return;
+    r = S.route; // пока грузились данные, продавец мог перейти на другую вкладку панели
   }
   const D = S.admin.data;
   const newOrders = D.orders.filter(o => o.status === D.statuses[0]).length;
@@ -1131,11 +1167,62 @@ function adminForm(D, id) {
   };
   renderLinks();
 
+  // новый товар: заполнить по ссылке с Wildberries
+  let wbBox = null;
+  if (!p) {
+    const wbInput = h('input', { class: 'input', id: 'f_wb', inputmode: 'url', autocomplete: 'off', placeholder: 'Ссылка на товар WB или его артикул',
+      onkeydown: e => { if (e.key === 'Enter') { e.preventDefault(); wbGo(); } } });
+    const wbBtn = h('button', { type: 'button', class: 'btn btn-primary', id: 'f_wb_go', onclick: () => wbGo() }, 'Заполнить');
+    const wbNote = h('div', { class: 'note', id: 'f_wb_note', 'aria-live': 'polite' }, 'Название, характеристики, описание и фото подтянутся с карточки. Цену укажите свою.');
+    const wbGo = async () => {
+      if (F.wbBusy) return;
+      const nm = parseWbNm(wbInput.value);
+      if (!nm) { wbNote.textContent = 'Вставьте ссылку вида wildberries.ru/catalog/12345678/detail.aspx или артикул (только цифры).'; wbInput.focus(); return; }
+      const max = D.maxPhotos || 10;
+      F.wbBusy = true; wbBtn.disabled = true; wbBtn.textContent = 'Загружаю…';
+      try {
+        const r = await importFromWb(nm, Math.max(0, max - F.photos.length), t => { wbNote.textContent = t; });
+        if (S.form !== F) return; // форму уже закрыли
+        const d = wbDraft(r.card);
+        if (d.name) nameInput.value = d.name;
+        $('f_desc').value = d.description;
+        if (!F.catManual) {
+          const lc = x => x.toLowerCase();
+          let g = guessCategory(d.name, D.products, cats);
+          if (!g && d.subject) g = cats.find(c => lc(c) === lc(d.subject)) || guessCategory(d.subject, D.products, cats);
+          if (g) { catSel.value = g; newCat.hidden = true; catHint.textContent = `Категория подобрана по названию: «${g}». Можно выбрать другую.`; }
+          else if (d.subject) { catSel.value = '__new__'; newCat.hidden = false; newCat.value = d.subject; catHint.textContent = `На WB это «${d.subject}» — будет новая категория. Можно выбрать другую.`; }
+          catHint.hidden = !(g || d.subject);
+          renderLinks();
+        }
+        let added = 0;
+        r.saved.forEach(ph => { if (F.photos.length < max) { F.photos.push({ kind: 'saved', fresh: true, id: ph.id, url: ph.url }); added++; } });
+        for (const f of r.files) {
+          if (F.photos.length >= max) break;
+          try { const ph = Object.assign({ kind: 'new' }, await compressImage(f)); F.photos.push(ph); startUpload(ph); added++; } catch (e) {}
+        }
+        renderPhotos();
+        const nSpecs = (d.description.match(/^[^:\n]{1,80}: .+$/gm) || []).length;
+        wbNote.textContent = `Готово: ${nSpecs} ${plural(nSpecs, 'характеристика', 'характеристики', 'характеристик')}, ${added} фото` +
+          (r.photoError ? ' (фото с WB не скачались — добавьте вручную или обновите сервер)' : '') + '. Проверьте категорию и укажите цену.';
+        $('f_price').focus();
+      } catch (e) {
+        wbNote.textContent = errText(e);
+      } finally {
+        F.wbBusy = false; wbBtn.disabled = false; wbBtn.textContent = 'Заполнить';
+      }
+    };
+    wbBox = h('div', { class: 'wb-import' },
+      h('label', { class: 'label', for: 'f_wb' }, 'Заполнить по карточке Wildberries'),
+      h('div', { class: 'wb-row' }, wbInput, wbBtn), wbNote);
+  }
+
   const status = h('div', { class: 'note', id: 'f_status', style: 'text-align:center;min-height:18px', 'aria-live': 'polite' });
   const saveBtn = h('button', { class: 'btn btn-primary btn-lg btn-block', type: 'submit', id: 'f_save' }, p ? 'Сохранить изменения' : 'Добавить товар');
   const delBtn = p ? h('button', { class: 'btn btn-danger btn-block', type: 'button', id: 'f_del', onclick: () => deleteProduct(p.id) }, 'Удалить товар') : null;
 
   return h('form', { class: 'panel', id: 'pform', novalidate: true, onsubmit: saveProduct },
+    wbBox,
     h('div', { class: 'form-grid' },
       h('div', { class: 'stack' },
         h('span', { class: 'label' }, 'Фото'),
@@ -1152,6 +1239,113 @@ function adminForm(D, id) {
         h('div', { class: 'field' }, h('span', { class: 'label' }, 'Склейка с другими товарами'), linksNote, linksBox),
         h('label', { class: 'check-row' }, h('input', { type: 'checkbox', id: 'f_visible', checked: p ? p.visible : true }), 'Показывать на витрине'),
         saveBtn, status, delBtn)));
+}
+
+/* ───────── импорт карточки с Wildberries ─────────
+ * Карточки WB лежат на серверах basket-NN.wbbasket.ru. Сначала берём карточку и фото прямо из браузера,
+ * а если браузер не пускает — просим сервер магазина (действие importWB). */
+const WB_MAX_BASKET = 99;
+function parseWbNm(v) {
+  const s = String(v || '');
+  const m = s.match(/catalog\/(\d{5,12})/) || s.match(/(?:^|\D)(\d{6,12})(?:\D|$)/);
+  return m ? Number(m[1]) : 0;
+}
+function wbBase(i, nm) {
+  return `https://basket-${String(i).padStart(2, '0')}.wbbasket.ru/vol${Math.floor(nm / 1e5)}/part${Math.floor(nm / 1e3)}/${nm}`;
+}
+async function wbFetch(url, ms = 9000, as = 'json') {
+  const ctl = new AbortController();
+  const t = setTimeout(() => ctl.abort(), ms);
+  try {
+    const r = await fetch(url, { signal: ctl.signal, mode: 'cors', credentials: 'omit', referrerPolicy: 'no-referrer' });
+    if (!r.ok) return null;
+    return as === 'blob' ? await r.blob() : await r.json();
+  } catch (e) { return null; } finally { clearTimeout(t); }
+}
+/** Подсказка WB, на каком сервере какие артикулы: ищем в ответе любые {host, vol_range_from, vol_range_to}. */
+async function wbHintHosts(vol) {
+  const j = await wbFetch('https://cdn.wbbasket.ru/api/v3/upstreams', 6000);
+  const out = [];
+  const walk = o => {
+    if (!o || typeof o !== 'object') return;
+    if (Array.isArray(o)) { o.forEach(walk); return; }
+    const m = String(o.host || '').match(/basket-(\d+)\.wbbasket\.ru/);
+    if (m && Number(o.vol_range_from) <= vol && vol <= Number(o.vol_range_to)) out.push(Number(m[1]));
+    Object.values(o).forEach(walk);
+  };
+  walk(j);
+  return out;
+}
+async function wbFindCard(nm) {
+  const vol = Math.floor(nm / 1e5), key = 'shop_wb_basket_' + Math.floor(vol / 50);
+  const order = [];
+  const add = i => { if (i >= 1 && i <= WB_MAX_BASKET && !order.includes(i)) order.push(i); };
+  const hint = Number(store.get(key, 0)) || 0;
+  if (hint) for (let d = 0; d <= 3; d++) { add(hint + d); add(hint - d); }
+  (await wbHintHosts(vol)).forEach(add);
+  const first = order.length; // сначала — подсказанные серверы, потом остальные пачками
+  for (let i = WB_MAX_BASKET; i >= 1; i--) add(i); // новые артикулы — на серверах с большими номерами
+  for (let k = 0; k < order.length;) {
+    const chunk = order.slice(k, k = (k === 0 && first ? first : k + 20));
+    const res = await Promise.all(chunk.map(i => wbFetch(wbBase(i, nm) + '/info/ru/card.json')));
+    const j = res.findIndex(c => c && (c.imt_name || c.nm_id));
+    if (j >= 0) { store.set(key, chunk[j]); return { card: res[j], base: wbBase(chunk[j], nm) }; }
+  }
+  return null;
+}
+/** Название, характеристики и описание из card.json — так, как их удобно поправить в форме. */
+function wbDraft(card) {
+  const brand = String((card.selling && card.selling.brand_name) || card.brand || '').trim();
+  let name = String(card.imt_name || '').replace(/\s+/g, ' ').trim();
+  if (brand && !name.toLowerCase().includes(brand.toLowerCase())) {
+    // «Смартфон X9e Pro» → «Смартфон Honor X9e Pro»
+    name = /^[А-ЯЁа-яё-]+\s/.test(name) ? name.replace(/^(\S+)\s/, `$1 ${brand} `) : `${brand} ${name}`.trim();
+  }
+  const specs = [], seen = new Set();
+  const push = (k, v) => {
+    k = String(k || '').replace(/\s+/g, ' ').replace(/:+$/, '').trim();
+    v = String(v == null ? '' : v).replace(/\s+/g, ' ').trim();
+    if (!k || !v || k.length > 80 || seen.has(k.toLowerCase())) return;
+    seen.add(k.toLowerCase());
+    specs.push(`${k}: ${v}`);
+  };
+  if (brand) push('Бренд', brand);
+  if (Array.isArray(card.grouped_options) && card.grouped_options.length) {
+    card.grouped_options.forEach(g => (g.options || []).forEach(o => push(o.name, o.value)));
+  }
+  (card.options || []).forEach(o => push(o.name, o.value));
+  if (card.nm_colors_names) push('Цвет', card.nm_colors_names);
+  if (card.contents) push('Комплектация', card.contents);
+  let about = String(card.description || '').replace(/\r\n?/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+  let desc = specs.length ? 'Характеристики\n' + specs.join('\n') : '';
+  const room = 5000 - desc.length - 2;
+  if (about && room > 40) desc += (desc ? '\n\n' : '') + (about.length > room ? about.slice(0, room - 1).trimEnd() + '…' : about);
+  return { name: name.slice(0, 200), description: desc.slice(0, 5000), subject: String(card.subj_name || '').trim() };
+}
+
+/** Карточка + фото: из браузера, а если WB не пускает — через сервер магазина. */
+async function importFromWb(nm, maxPhotos, say) {
+  say('Ищу карточку на Wildberries…');
+  const found = await wbFindCard(nm);
+  let files = [], want = 0;
+  if (found) {
+    want = Math.min(Number(found.card.media && found.card.media.photo_count) || 0, maxPhotos);
+    if (want) {
+      say(`Карточка найдена. Скачиваю фото: ${want}…`);
+      const blobs = await Promise.all(Array.from({ length: want }, (_, i) => wbFetch(`${found.base}/images/big/${i + 1}.webp`, 25000, 'blob')));
+      files = blobs.map((b, i) => b && b.size ? new File([b], `wb-${nm}-${i + 1}.webp`, { type: b.type || 'image/webp' }) : null).filter(Boolean);
+    }
+  }
+  if (found && (files.length || !want)) return { card: found.card, files, saved: [] };
+  say(found ? 'Фото с WB браузер не отдаёт — скачиваю через сервер магазина…' : 'Браузер не пускает на WB — ищу через сервер магазина…');
+  try {
+    const r = await call('importWB', { nm, maxPhotos });
+    return { card: r.card || (found && found.card), files: [], saved: r.photos || [] };
+  } catch (e) {
+    if (found) return { card: found.card, files: [], saved: [], photoError: true };
+    if (/Неизвестное действие/.test(String(e && e.message))) throw new Error('Не удалось связаться с WB из браузера, а сервер магазина ещё старой версии. Обновите сервер (deploy-server.sh) — и кнопка заработает.');
+    throw e;
+  }
 }
 
 async function addFiles(fileList) {
