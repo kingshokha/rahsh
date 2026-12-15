@@ -212,7 +212,9 @@
   .row:hover{border-color:var(--text)}
   .row .thumb{width:52px;aspect-ratio:3/4;border-radius:8px;overflow:hidden;background:var(--surface-2)}
   .row .thumb img{width:100%;height:100%;object-fit:cover;display:block}
-  .row-name{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .row-name{font-weight:600;display:flex;align-items:center;gap:6px;min-width:0}
+  .row-name .rn{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+  .row-name .pill{flex:none;margin-left:0}
   .row-sub{font-size:13px;color:var(--muted)}
   .row-price{font-weight:700;font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap}
   .pill.glued{background:var(--accent-soft);color:var(--accent)}
@@ -911,8 +913,8 @@ function adminProducts(D) {
       items.length ? items.map(p => h('button', { class: 'row', type: 'button', onclick: () => go('#/admin/edit/' + encodeURIComponent(p.id)) },
         h('div', { class: 'thumb' }, p.photos[0] ? img(sized(p.photos[0].url, 200), '') : null),
         h('div', { style: 'min-width:0' },
-          h('div', { class: 'row-name' }, p.name, !p.visible ? h('span', { class: 'pill' }, 'скрыт') : null,
-            groupSize[p.group] > 1 ? h('span', { class: 'pill glued', title: 'Склеен с другими товарами' }, `склейка · ${groupSize[p.group]}`) : null),
+          h('div', { class: 'row-name' }, h('span', { class: 'rn' }, p.name), !p.visible ? h('span', { class: 'pill' }, 'скрыт') : null,
+            groupSize[p.group] > 1 ? h('span', { class: 'pill glued', title: `Склейка: ${groupSize[p.group]} товара(ов)`, 'aria-label': `Склейка, ${groupSize[p.group]}` }, `🔗· ${groupSize[p.group]}`) : null),
           h('div', { class: 'row-sub' }, [p.category, p.sku].filter(Boolean).join(' · '))),
         h('div', { class: 'row-price' }, money(p.price), p.oldPrice > p.price ? h('div', { class: 'row-sub' }, h('s', null, money(p.oldPrice))) : null)))
         : h('div', { class: 'empty' }, D.products.length ? 'Ничего не найдено' : h('span', null, h('b', null, 'Товаров пока нет'), h('a', { class: 'btn btn-primary', href: '#/admin/new', style: 'margin-top:10px' }, 'Добавить первый товар'))));
