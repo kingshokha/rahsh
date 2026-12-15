@@ -247,7 +247,10 @@
   .link-item .lt img,.link-item .lt .noimg{width:100%;height:100%;object-fit:contain;display:block;font-size:10px}
   .link-item .nm{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
   .link-item .pr{color:var(--muted);font-variant-numeric:tabular-nums}
-  .link-item .other{color:var(--warn);font-size:11px}
+  .link-item .gl{font-weight:700;color:var(--accent)}
+  .link-item.group .lt{display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;gap:2px}
+  .link-item.group .lt img,.link-item.group .lt .noimg{min-height:0;min-width:0;background:var(--surface-2)}
+  .link-item.group .lt > :only-child{grid-column:1 / -1;grid-row:1 / -1}
   .link-item .ck{position:absolute;top:10px;right:10px;width:22px;height:22px;border-radius:50%;background:var(--accent);color:var(--accent-ink);display:none;align-items:center;justify-content:center;font-size:13px;font-weight:800}
   .link-item[aria-pressed="true"]{border-color:var(--accent);background:var(--accent-soft)}
   .link-item[aria-pressed="true"] .ck{display:flex}
@@ -987,23 +990,60 @@ function adminForm(D, id) {
   const linksNote = h('div', { class: 'note' });
   const renderLinks = () => {
     const cat = catSel.value === '__new__' ? '' : catSel.value;
-    const myGroup = p && p.group;
-    const cands = cat ? D.products.filter(x => x.id !== (p && p.id) && x.category.toLowerCase() === cat.toLowerCase()) : [];
+    const myId = p && p.id, myGroup = p && p.group;
+    const cands = cat ? D.products.filter(x => x.id !== myId && x.category.toLowerCase() === cat.toLowerCase()) : [];
     if (!cat) { linksBox.replaceChildren(); linksNote.textContent = 'Сначала выберите категорию — склеить можно только товары из одной категории.'; return; }
     if (!cands.length) { linksBox.replaceChildren(); linksNote.textContent = `В категории «${cat}» пока нет других товаров.`; return; }
+
+    // уже склеенные товары — одной карточкой, остальные — по одному
+    const units = [], byGroup = new Map();
+    cands.forEach(x => {
+      const glued = x.group && (x.group === myGroup || cands.filter(y => y.group === x.group).length > 1);
+      if (!glued) { units.push({ group: '', items: [x] }); return; }
+      if (!byGroup.has(x.group)) { const u = { group: x.group, items: [] }; byGroup.set(x.group, u); units.push(u); }
+      byGroup.get(x.group).items.push(x);
+    });
+    units.sort((a, b) => (b.group === myGroup && !!myGroup) - (a.group === myGroup && !!myGroup) || (!!b.group - !!a.group));
+    const isOn = u => u.items.every(x => F.links.has(x.id));
+    const toggle = u => {
+      if (isOn(u)) u.items.forEach(x => F.links.delete(x.id));
+      else {
+        // склейка выбирается одна: другая выбранная склейка снимается, отдельные товары остаются
+        if (u.group) units.forEach(o => { if (o.group && o !== u) o.items.forEach(x => F.links.delete(x.id)); });
+        u.items.forEach(x => F.links.add(x.id));
+      }
+      F.linksTouched = true;
+      renderLinks();
+    };
+
     const chosen = cands.filter(x => F.links.has(x.id)).length;
     linksNote.textContent = chosen
-      ? `Выбрано: ${chosen}. На странице товара они будут рядом миниатюрами, как варианты.`
-      : 'Отметьте товары-варианты (например, другие цвета). Они будут показываться друг у друга под ценой.';
-    linksBox.replaceChildren(...cands.map(x => h('button', {
-      type: 'button', class: 'link-item', 'aria-pressed': String(F.links.has(x.id)), title: x.name,
-      onclick: () => { F.links.has(x.id) ? F.links.delete(x.id) : F.links.add(x.id); F.linksTouched = true; renderLinks(); },
-    },
-      h('span', { class: 'ck', 'aria-hidden': 'true' }, '✓'),
-      h('span', { class: 'lt' }, img(x.photos[0] && sized(x.photos[0].url, 200), '')),
-      h('span', { class: 'nm' }, x.name),
-      h('span', { class: 'pr' }, money(x.price)),
-      x.group && x.group !== myGroup && !F.links.has(x.id) ? h('span', { class: 'other' }, 'в другой склейке') : null)));
+      ? `Выбрано товаров: ${chosen}. Вместе с этим товаром они будут показываться друг у друга под ценой, как варианты.`
+      : (byGroup.size ? 'Уже склеенные товары показаны одной карточкой — нажмите на неё, чтобы добавить этот товар в склейку. ' : '') +
+        'Можно отметить и отдельные товары-варианты (например, другие цвета).';
+
+    linksBox.replaceChildren(...units.map(u => {
+      if (!u.group) {
+        const x = u.items[0];
+        return h('button', { type: 'button', class: 'link-item', 'aria-pressed': String(isOn(u)), title: x.name, onclick: () => toggle(u) },
+          h('span', { class: 'ck', 'aria-hidden': 'true' }, '✓'),
+          h('span', { class: 'lt' }, img(x.photos[0] && sized(x.photos[0].url, 200), '')),
+          h('span', { class: 'nm' }, x.name),
+          h('span', { class: 'pr' }, money(x.price)));
+      }
+      const n = u.items.length;
+      const prices = u.items.map(x => Number(x.price) || 0);
+      const lo = Math.min(...prices), hi = Math.max(...prices);
+      return h('button', {
+        type: 'button', class: 'link-item group', 'aria-pressed': String(isOn(u)),
+        title: u.items.map(x => x.name).join('\n'), onclick: () => toggle(u),
+      },
+        h('span', { class: 'ck', 'aria-hidden': 'true' }, '✓'),
+        h('span', { class: 'lt' }, u.items.slice(0, 4).map(x => img(x.photos[0] && sized(x.photos[0].url, 200), ''))),
+        h('span', { class: 'gl' }, `${u.group === myGroup ? 'Текущая склейка' : 'Склейка'} · ${n} ${plural(n, 'товар', 'товара', 'товаров')}`),
+        h('span', { class: 'nm' }, u.items.map(x => x.name).join(', ')),
+        h('span', { class: 'pr' }, lo === hi ? money(lo) : `${money(lo)} – ${money(hi)}`));
+    }));
   };
   renderLinks();
 
@@ -1283,7 +1323,7 @@ const demoApi = (() => {
         if (Array.isArray(p.links)) {
           const gid = prod.group || 'G' + Date.now();
           const want = new Set(p.links.filter(id => (products.find(x => x.id === id) || {}).category === cat));
-          products.forEach(x => { if (x.group === gid && x.id !== prod.id && !want.has(x.id)) x.group = ''; });
+          if (want.size) products.forEach(x => { if (x.group === gid && x.id !== prod.id && !want.has(x.id)) x.group = ''; }); // как на сервере: без выбранных уходит только сам товар
           prod.group = want.size ? gid : '';
           products.forEach(x => { if (want.has(x.id)) x.group = gid; });
           const cnt = {}; products.forEach(x => { if (x.group) cnt[x.group] = (cnt[x.group] || 0) + 1; });
