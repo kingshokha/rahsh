@@ -304,7 +304,7 @@
 const S = {
   demo: false,
   loaded: false,
-  shop: { name: 'Рахш', tagline: '', currency: 'с', delivery: ['Доставка курьером', 'Самовывоз'] },
+  shop: { name: 'Рахш', tagline: '', currency: 'с', delivery: ['Самовывоз'] },
   categories: [], products: [],
   cat: '', q: '', sort: 'new',
   cart: {},
@@ -568,6 +568,8 @@ function applyShop(d) {
   const first = !S.loaded;
   const changed = first || JSON.stringify([S.categories, S.products, S.shop]) !== JSON.stringify([d.categories || [], d.products || [], Object.assign({}, S.shop, d.shop || {})]);
   S.shop = Object.assign(S.shop, d.shop || {});
+  S.shop.delivery = (S.shop.delivery || []).filter(o => !/курьер/i.test(o)); // доставки курьером нет
+  if (!S.shop.delivery.length) S.shop.delivery = ['Самовывоз'];
   S.categories = d.categories || [];
   S.products = d.products || [];
   S.loaded = true;
@@ -762,9 +764,11 @@ function renderCart() {
     field('c_name', 'Имя', h('input', { class: 'input ym-disable-keys', id: 'c_name', autocomplete: 'name', maxlength: 100, value: draft.name || '' }), true),
     field('c_phone', 'Телефон', h('input', { class: 'input ym-disable-keys', id: 'c_phone', type: 'tel', autocomplete: 'tel', maxlength: 40, placeholder: '+7 900 000-00-00', value: draft.phone || '' }), true),
     h('div', { class: 'field' }, h('span', { class: 'label' }, 'Способ получения'),
-      h('div', { class: 'radios' }, S.shop.delivery.map((o, i) => h('label', { class: 'radio' },
-        h('input', { type: 'radio', name: 'delivery', value: o, checked: o === delivery,
-          onchange: () => { addrField.hidden = !needsAddress(o); saveDraft(); } }), o)))),
+      S.shop.delivery.length === 1
+        ? h('div', { class: 'radio', style: 'cursor:default' }, h('input', { type: 'radio', name: 'delivery', value: S.shop.delivery[0], checked: true, tabindex: '-1', 'aria-hidden': 'true', style: 'display:none' }), S.shop.delivery[0])
+        : h('div', { class: 'radios' }, S.shop.delivery.map(o => h('label', { class: 'radio' },
+          h('input', { type: 'radio', name: 'delivery', value: o, checked: o === delivery,
+            onchange: () => { addrField.hidden = !needsAddress(o); saveDraft(); } }), o)))),
     addrField,
     field('c_comment', 'Комментарий', h('textarea', { class: 'textarea ym-disable-keys', id: 'c_comment', maxlength: 1000, placeholder: 'Размер, цвет, удобное время звонка' })),
     h('div', { class: 'hp', 'aria-hidden': 'true' }, h('input', { id: 'c_website', tabindex: '-1', autocomplete: 'off' })),
@@ -1348,7 +1352,7 @@ const demoApi = (() => {
   const files = {};
   let seq = 1000, fid = 0;
   const wait = ms => new Promise(r => setTimeout(r, ms));
-  const shop = { name: 'Рахш', tagline: 'Доставка и самовывоз', currency: 'с', delivery: ['Доставка курьером', 'Самовывоз'] };
+  const shop = { name: 'Рахш', tagline: 'Доставка и самовывоз', currency: 'с', delivery: ['Самовывоз'] };
   return async (action, p) => {
     await wait(150);
     switch (action) {

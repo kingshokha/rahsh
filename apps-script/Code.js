@@ -18,7 +18,7 @@ const CONFIG = {
   CURRENCY: 'с',                            // сомони
   MAX_PHOTOS: 10,
   NOTIFY_EMAIL: '',                         // куда слать письма о заказах; пусто — на почту владельца
-  DELIVERY_OPTIONS: ['Доставка курьером', 'Самовывоз'],
+  DELIVERY_OPTIONS: ['Самовывоз'],
   PRODUCTS_SHEET: 'Товары',
   CATEGORIES_SHEET: 'Категории',
   ORDERS_SHEET: 'Заказы',
