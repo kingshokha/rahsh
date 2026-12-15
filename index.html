@@ -54,11 +54,22 @@
   .icon-btn{position:relative;flex:none;width:44px;height:44px;border-radius:12px;border:0;background:var(--surface-2);display:flex;align-items:center;justify-content:center;cursor:pointer}
   .icon-btn:hover{background:var(--accent-soft);color:var(--accent)}
   .badge{position:absolute;top:-4px;right:-4px;min-width:20px;height:20px;padding:0 5px;border-radius:999px;background:var(--sale);color:#fff;font-size:11.5px;font-weight:700;display:flex;align-items:center;justify-content:center;border:2px solid var(--surface)}
-  .cats{display:flex;gap:8px;overflow-x:auto;padding-block:0 10px;scrollbar-width:none}
-  .cats::-webkit-scrollbar{display:none}
-  .chip{flex:none;border:1px solid var(--line);background:var(--surface);border-radius:999px;padding:7px 14px;font-weight:500;font-size:14px;cursor:pointer;white-space:nowrap}
-  .chip:hover{border-color:var(--text)}
-  .chip[aria-pressed="true"]{background:var(--text);color:var(--bg);border-color:var(--text)}
+  /* категории — плитки с картинкой, прокрутка вбок */
+  .cat-strip{display:grid;grid-auto-flow:column;grid-auto-columns:94px;justify-content:start;justify-items:center;gap:14px 8px;overflow-x:auto;scroll-snap-type:x proximity;scrollbar-width:none;
+    margin:0 -16px 18px;padding:2px 16px 4px;overscroll-behavior-x:contain}
+  .cat-strip::-webkit-scrollbar{display:none}
+  .cat-strip.rows2{grid-template-rows:repeat(2,auto)}
+  .cat-tile{display:flex;flex-direction:column;align-items:center;gap:6px;padding:0;border:0;background:none;cursor:pointer;scroll-snap-align:start;color:var(--text);font:inherit}
+  .ct-img{width:88px;height:88px;border-radius:26px 26px 18px 18px;background:var(--surface);border:2px solid transparent;overflow:hidden;display:grid;place-items:center;box-shadow:var(--shadow);transition:border-color .15s}
+  .ct-img img{width:100%;height:100%;object-fit:contain;display:block;padding:6px}
+  .ct-img.mosaic{grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;place-items:stretch}
+  .ct-img.mosaic img{padding:3px;min-width:0;min-height:0}
+  .ct-img .ct-letter{font-size:34px;font-weight:800;color:var(--accent)}
+  .ct-label{font-size:12.5px;font-weight:600;line-height:1.2;text-align:center;overflow-wrap:anywhere;hyphens:auto;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;max-width:100%}
+  .cat-tile:hover .ct-img{border-color:var(--line)}
+  .cat-tile[aria-pressed="true"] .ct-img{border-color:var(--accent)}
+  .cat-tile[aria-pressed="true"] .ct-label{color:var(--accent)}
+  @media (min-width:640px){.cat-strip{grid-auto-columns:116px;margin-inline:0;padding-inline:0}.ct-img{width:104px;height:104px}.ct-label{font-size:13px}}
 
   main{flex:1;padding-block:18px 48px}
   .foot{border-top:1px solid var(--line);color:var(--muted);font-size:13px}
@@ -285,7 +296,6 @@
       <span class="badge" id="cartCount" hidden>0</span>
     </a>
   </div>
-  <nav class="wrap cats" id="cats" aria-label="Категории"></nav>
 </header>
 
 <main class="wrap" id="view">
@@ -553,7 +563,6 @@ function render() {
   const isAdmin = r.name === 'admin';
   $('searchBox').hidden = isAdmin;
   $('cartBtn').hidden = isAdmin;
-  $('cats').hidden = isAdmin || r.name !== 'home' || !S.loaded;
   document.body.classList.remove('has-buybar');
   if (isAdmin) return renderAdmin(r);
   if (!S.loaded) return;
@@ -607,11 +616,32 @@ function applyShopInfo() {
   $('footName').textContent = `© ${new Date().getFullYear()} ${S.shop.name}`;
   document.title = S.shop.name;
 }
-function renderCats() {
-  const mk = (label, val) => h('button', { class: 'chip', type: 'button', 'aria-pressed': String(S.cat === val),
-    onclick: () => { S.cat = val; renderCats(); if (S.route.name !== 'home') go('#/'); else { render(); window.scrollTo({ top: 0 }); } } }, label);
-  $('cats').replaceChildren(mk('Все товары', ''), ...S.categories.map(c => mk(c, c)));
+function renderCats() {} // категории рисуются плитками над каталогом (renderHome)
+
+/* Плитки категорий: картинка — главное фото свежего товара категории; «Все товары» — 4 фото из разных категорий. */
+function catTiles() {
+  const photoOf = x => x && x.photos && x.photos[0] && sized(x.photos[0].url, 300);
+  const firstWithPhoto = list => list.find(x => photoOf(x));
+  const mosaic = [];
+  S.categories.forEach(c => { const x = firstWithPhoto(S.products.filter(y => y.category === c)); if (x && mosaic.length < 4) mosaic.push(x); });
+  S.products.forEach(x => { if (mosaic.length < 4 && photoOf(x) && !mosaic.includes(x)) mosaic.push(x); });
+  const items = [{ label: 'Все товары', val: '', pics: mosaic }]
+    .concat(S.categories.map(c => ({ label: c, val: c, pics: [firstWithPhoto(S.products.filter(y => y.category === c))].filter(Boolean) })));
+  const strip = h('div', { class: 'cat-strip' + (items.length > 8 ? ' rows2' : ''), id: 'catStrip', role: 'group', 'aria-label': 'Категории',
+    onscroll: e => { S.catScroll = e.target.scrollLeft; } },
+    items.map(it => h('button', {
+      type: 'button', class: 'cat-tile', 'aria-pressed': String(S.cat === it.val),
+      onclick: () => { S.cat = S.cat === it.val && it.val ? '' : it.val; render(); },
+    },
+      it.pics.length > 1
+        ? h('span', { class: 'ct-img mosaic', 'aria-hidden': 'true' }, it.pics.map(x => h('img', { src: photoOf(x), alt: '', loading: 'lazy', referrerpolicy: 'no-referrer' })))
+        : h('span', { class: 'ct-img', 'aria-hidden': 'true' }, it.pics[0]
+          ? h('img', { src: photoOf(it.pics[0]), alt: '', loading: 'lazy', referrerpolicy: 'no-referrer' })
+          : h('span', { class: 'ct-letter' }, it.label.charAt(0))),
+      h('span', { class: 'ct-label' }, it.label))));
+  return strip;
 }
+
 function filtered() {
   const q = S.q.trim().toLowerCase();
   let list = S.products.filter(p =>
@@ -640,12 +670,15 @@ function renderHome() {
   const list = filtered();
   const kids = [
     S.demo ? h('div', { class: 'banner' }, 'Демо-режим: товары примерные, заказы никуда не отправляются.') : null,
+    S.categories.length ? catTiles() : null,
   ];
   if (list.length) kids.push(h('div', { class: 'grid' }, list.map(productCard)));
   else if (!S.products.length) kids.push(h('div', { class: 'empty' }, h('b', null, 'Скоро здесь появятся товары'), 'Загляните чуть позже.'));
   else kids.push(h('div', { class: 'empty' }, h('b', null, 'Ничего не нашлось'), 'Попробуйте изменить запрос или выбрать другую категорию.',
     h('div', { style: 'margin-top:14px' }, h('button', { class: 'btn', type: 'button', onclick: () => { S.q = ''; $('q').value = ''; S.cat = ''; renderCats(); render(); } }, 'Показать все товары'))));
   setView(...kids);
+  const strip = $('catStrip');
+  if (strip && S.catScroll) strip.scrollLeft = S.catScroll;
 }
 
 function renderProduct(id) {
